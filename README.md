@@ -16,7 +16,7 @@ Blueprint técnico de **dominio TypeScript y arquitectura PostgreSQL/Supabase Mu
 1. **Aislamiento Multi-Tenant en PostgreSQL ([`supabase/migrations/001_fieldops_multitenant_rls.sql`](./supabase/migrations/001_fieldops_multitenant_rls.sql)):**
    * `tenant_id` se propaga de forma denormalizada en las tablas operativas con índices B-Tree compuestos (`(tenant_id, phase)`, `(tenant_id, custody_state)`) e índices `GIN` sobre `JSONB`.
    * Las políticas RLS se aplican con `TO authenticated` y envuelven `(SELECT public.current_user_tenant_id())` para que el planificador de PostgreSQL cachee el claim JWT una sola vez por sentencia (`InitPlan`) evitando `JOIN`s por fila.
-   * **Anti-escalación de privilegios:** `profiles` separa lectura del tenant, actualización segura del propio perfil (impidiendo que un `field_tech` modifique su propio `role` o `tenant_id`) y gestión administrativa exclusiva para `tenant_admin`.
+   * **Anti-escalación de privilegios:** `profiles` separa lectura del tenant, actualización segura del propio perfil (impidiendo que un `field_tech` modifique su propio `role`, `tenant_id` o `abac_permissions`) y gestión administrativa exclusiva para `tenant_admin`.
    * **Claves foráneas compuestas `(tenant_id, id)`:** impiden a nivel relacional asignar un técnico o custodio de otro tenant.
 2. **RPC transaccional auditado (`assign_onu_custody`):**
    * Función `SECURITY DEFINER` con `SET search_path = public, pg_temp`, bloqueo de fila `SELECT ... FOR UPDATE`, validación de rol/tenant y registro atómico en `audit_logs`.

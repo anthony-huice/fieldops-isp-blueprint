@@ -120,11 +120,24 @@ AS $$
   SELECT p.role FROM public.profiles p WHERE p.id = auth.uid() LIMIT 1;
 $$;
 
+CREATE OR REPLACE FUNCTION public.current_user_abac_permissions()
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT p.abac_permissions FROM public.profiles p WHERE p.id = auth.uid() LIMIT 1;
+$$;
+
 REVOKE ALL ON FUNCTION public.current_user_tenant_id() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.current_user_tenant_id() TO authenticated;
 
 REVOKE ALL ON FUNCTION public.current_user_role() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.current_user_role() TO authenticated;
+
+REVOKE ALL ON FUNCTION public.current_user_abac_permissions() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.current_user_abac_permissions() TO authenticated;
 
 -- =============================================================================
 -- MULTI-TENANT ROW-LEVEL SECURITY (InitPlan-cached, Role-Enforced)
@@ -140,7 +153,7 @@ CREATE POLICY "tenants_select_own"
   ON public.tenants FOR SELECT TO authenticated
   USING (id = (SELECT public.current_user_tenant_id()));
 
--- profiles: read same tenant; users may update own non-privileged fields without role/tenant escalation;
+-- profiles: read same tenant; users may update own non-privileged fields without role/tenant/abac_permissions escalation;
 -- only tenant_admin can manage roles or delete members within their tenant
 CREATE POLICY "profiles_select_same_tenant"
   ON public.profiles FOR SELECT TO authenticated
@@ -156,6 +169,7 @@ CREATE POLICY "profiles_update_self_safe"
     id = auth.uid()
     AND tenant_id = (SELECT public.current_user_tenant_id())
     AND role = (SELECT public.current_user_role())
+    AND abac_permissions = (SELECT public.current_user_abac_permissions())
   );
 
 CREATE POLICY "profiles_admin_manage_tenant"
@@ -229,7 +243,7 @@ DECLARE
   v_item      public.inventory_items;
   v_prev      VARCHAR(30);
 BEGIN
-  IF v_tenant_id IS NULL OR v_role NOT IN ('tenant_admin', 'dispatcher') THEN
+  IF v_tenant_id IS NULL OR v_role IS NULL OR v_role NOT IN ('tenant_admin', 'dispatcher') THEN
     RAISE EXCEPTION 'Forbidden: only tenant_admin or dispatcher may assign hardware custody'
       USING ERRCODE = '42501';
   END IF;

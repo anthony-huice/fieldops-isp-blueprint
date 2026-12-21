@@ -39,6 +39,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authentic
 INSERT INTO auth.users (id) VALUES
   ('11111111-0000-0000-0000-000000000001'), -- Tenant A admin
   ('11111111-0000-0000-0000-000000000002'), -- Tenant A field_tech
+  ('11111111-0000-0000-0000-000000000099'), -- Tenant A auth user without profile (v_role IS NULL)
   ('22222222-0000-0000-0000-000000000001'); -- Tenant B admin
 
 INSERT INTO public.profiles (id, tenant_id, role, full_name) VALUES
@@ -74,6 +75,7 @@ DECLARE
   v_items   INT;
   v_orders  INT;
   v_deleted INT;
+  v_updated INT;
 BEGIN
   SELECT COUNT(*) INTO v_tenants FROM public.tenants;
   IF v_tenants <> 1 THEN
@@ -100,6 +102,26 @@ BEGIN
     RAISE NOTICE 'PASS: RLS blocked field_tech self-escalation to tenant_admin';
   END;
 
+  -- Escalation attempt: field_tech tries to self-escalate abac_permissions
+  BEGIN
+    UPDATE public.profiles
+    SET abac_permissions = '{"can_move_orders": true, "can_assign_stock": true}'::JSONB
+    WHERE id = '11111111-0000-0000-0000-000000000002';
+    RAISE EXCEPTION 'FAIL: field_tech abac_permissions self-escalation should have been blocked';
+  EXCEPTION WHEN insufficient_privilege THEN
+    RAISE NOTICE 'PASS: RLS blocked field_tech self-escalation of abac_permissions';
+  END;
+
+  -- Safe self-update: field_tech may still update own non-privileged full_name
+  UPDATE public.profiles
+  SET full_name = 'North Tech Updated'
+  WHERE id = '11111111-0000-0000-0000-000000000002';
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  IF v_updated <> 1 THEN
+    RAISE EXCEPTION 'FAIL: expected 1 updated row for safe self-update, got %', v_updated;
+  END IF;
+  RAISE NOTICE 'PASS: RLS allowed field_tech safe self-update of full_name';
+
   -- Delete attempt: field_tech tries to delete Tenant A admin
   DELETE FROM public.profiles WHERE id = '11111111-0000-0000-0000-000000000001';
   GET DIAGNOSTICS v_deleted = ROW_COUNT;
@@ -121,7 +143,27 @@ BEGIN
 END $$;
 COMMIT;
 
--- 6. Switch to Tenant A admin and test transactional assign_onu_custody + audit log
+-- 6. Switch to authenticated user with tenant JWT claim but NO profile row (v_role IS NULL)
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claim.sub" = '11111111-0000-0000-0000-000000000099';
+SET LOCAL "request.jwt.claims" = '{"app_metadata": {"tenant_id": "aaaa1111-bbbb-2222-cccc-333333333333"}}';
+
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.assign_onu_custody(
+      '10000000-0000-0000-0000-000000000001',
+      '11111111-0000-0000-0000-000000000002'
+    );
+    RAISE EXCEPTION 'FAIL: caller with NULL role (missing profile) should be rejected by assign_onu_custody';
+  EXCEPTION WHEN insufficient_privilege THEN
+    RAISE NOTICE 'PASS: assign_onu_custody rejected caller with NULL role (missing profile)';
+  END;
+END $$;
+COMMIT;
+
+-- 7. Switch to Tenant A admin and test transactional assign_onu_custody + audit log + admin ABAC update
 BEGIN;
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claim.sub" = '11111111-0000-0000-0000-000000000001';
@@ -129,9 +171,18 @@ SET LOCAL "request.jwt.claims" = '{"app_metadata": {"tenant_id": "aaaa1111-bbbb-
 
 DO $$
 DECLARE
-  v_res  public.inventory_items;
-  v_logs INT;
+  v_res     public.inventory_items;
+  v_logs    INT;
+  v_updated INT;
 BEGIN
+  UPDATE public.profiles
+  SET abac_permissions = '{"can_move_orders": true, "can_assign_stock": true}'::JSONB
+  WHERE id = '11111111-0000-0000-0000-000000000002';
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  IF v_updated <> 1 THEN
+    RAISE EXCEPTION 'FAIL: tenant_admin should be able to update field_tech abac_permissions, updated %', v_updated;
+  END IF;
+  RAISE NOTICE 'PASS: tenant_admin updated field_tech abac_permissions';
   v_res := public.assign_onu_custody(
     '10000000-0000-0000-0000-000000000001',
     '11111111-0000-0000-0000-000000000002'
