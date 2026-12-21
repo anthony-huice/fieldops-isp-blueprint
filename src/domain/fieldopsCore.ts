@@ -1,11 +1,11 @@
 /**
  * FieldOps Domain Engine — Core Validation & Multi-Tenant Business Rules
  * ======================================================================
- * Implements pure, deterministic validation for:
- * 1. Dynamic FTTH Kanban phase transitions (with mandatory GPS + LCH photo gates).
- * 2. Haversine GPS distance calculation between NAP splitter box and customer premises.
- * 3. Digital handwritten signature SVG vector validation.
- * 4. Serialized WMS equipment custody & GPON ONU / MAC IEEE 802 validation.
+ * Deterministic TypeScript domain rules for FTTH field operations & WMS:
+ * 1. Serialized GPON ONU 12-char vendor serial & IEEE 802 MAC validation.
+ * 2. Haversine GPS distance calculation between NAP splitter and premises.
+ * 3. Handwritten SVG stroke validation & mandatory Kanban closure gates.
+ * 4. Custody state machine transitions for serialized field hardware.
  */
 
 export type WorkOrderPhase =
@@ -47,6 +47,22 @@ export interface WorkOrderCard {
 const MAC_ADDRESS_REGEX = /^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$/;
 const GPON_SERIAL_REGEX = /^[A-Z]{4}[0-9A-F]{8}$/;
 
+const ALLOWED_CUSTODY_TRANSITIONS: Record<CustodyState, readonly CustodyState[]> = {
+  CENTRAL_WAREHOUSE: ["RECEIVED_AT_BRANCH", "ASSIGNED_TO_TECH"],
+  RECEIVED_AT_BRANCH: ["ASSIGNED_TO_TECH", "CENTRAL_WAREHOUSE"],
+  ASSIGNED_TO_TECH: ["INSTALLED_AT_CLIENT", "RETURN_PENDING"],
+  INSTALLED_AT_CLIENT: ["RECOVERED_EQUIPMENT"],
+  RETURN_PENDING: ["RECEIVED_AT_BRANCH", "CENTRAL_WAREHOUSE"],
+  RECOVERED_EQUIPMENT: ["RECEIVED_AT_BRANCH", "CENTRAL_WAREHOUSE"],
+};
+
+export function canTransitionCustodyState(
+  from: CustodyState,
+  to: CustodyState
+): boolean {
+  return ALLOWED_CUSTODY_TRANSITIONS[from].includes(to);
+}
+
 /**
  * Validates IEEE 802 MAC address and GPON ONU 12-character vendor serial
  * (e.g., ZTEG1A2B3C4D, HWTC9F8E7D6C, ALCL00112233).
@@ -87,7 +103,7 @@ export function calculateHaversineDistanceMeters(
   coordA: GpsCoordinate,
   coordB: GpsCoordinate
 ): number {
-  const R = 6371000; // Earth radius in meters
+  const R = 6371000;
   const toRad = (deg: number) => (deg * Math.PI) / 180;
 
   const dLat = toRad(coordB.latitude - coordA.latitude);
@@ -105,8 +121,19 @@ export function calculateHaversineDistanceMeters(
 }
 
 /**
+ * Validates that a captured SVG path string contains sufficient vector stroke points
+ * (at least 1 Move and 4 Line commands) to represent a genuine handwritten signature.
+ */
+export function validateSignatureStrokeSvg(svgPathData: string): boolean {
+  const cleaned = (svgPathData || "").trim();
+  const moveCommands = (cleaned.match(/\bM\s*-?\d+(?:\.\d+)?[\s,]+-?\d+(?:\.\d+)?/gi) || []).length;
+  const lineCommands = (cleaned.match(/\bL\s*-?\d+(?:\.\d+)?[\s,]+-?\d+(?:\.\d+)?/gi) || []).length;
+  return moveCommands >= 1 && lineCommands >= 4;
+}
+
+/**
  * Enforces mandatory field gates before permitting a work order card to advance
- * to PENDING_ACTIVATION or ACTIVE_SUBSCRIBER in the Kanban board.
+ * to PENDING_ACTIVATION or ACTIVE_SUBSCRIBER.
  */
 export function validateKanbanPhaseTransition(
   card: WorkOrderCard,
@@ -131,23 +158,12 @@ export function validateKanbanPhaseTransition(
         reason: "At least 1 serialized ONU/Router must be linked from technician custody.",
       };
     }
-    if (!card.clientSignatureSvg || card.clientSignatureSvg.trim().length < 20) {
+    if (!card.clientSignatureSvg || !validateSignatureStrokeSvg(card.clientSignatureSvg)) {
       return {
         allowed: false,
-        reason: "Customer digital handwritten signature is required for installation closure.",
+        reason: "Valid handwritten customer SVG stroke signature is required for installation closure.",
       };
     }
   }
   return { allowed: true };
-}
-
-/**
- * Validates that a captured SVG path string contains sufficient vector stroke points
- * to constitute a genuine handwritten customer signature.
- */
-export function validateSignatureStrokeSvg(svgPathData: string): boolean {
-  const cleaned = svgPathData.trim();
-  const moveCommands = (cleaned.match(/M\s*\d+/gi) || []).length;
-  const lineCommands = (cleaned.match(/L\s*\d+/gi) || []).length;
-  return moveCommands >= 1 && lineCommands >= 4;
 }
