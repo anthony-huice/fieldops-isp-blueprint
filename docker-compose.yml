@@ -1,0 +1,9 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: fieldops_test_password
+      POSTGRES_DB: fieldops_test
+    ports:
+      - "54329:5432"

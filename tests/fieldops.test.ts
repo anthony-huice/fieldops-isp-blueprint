@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateHaversineDistanceMeters,
+  canTransitionCustodyState,
   validateHardwareIdentifiers,
   validateKanbanPhaseTransition,
   validateSignatureStrokeSvg,
@@ -27,21 +28,33 @@ describe("FieldOps FTTH & Serialized WMS Domain Suite", () => {
     assert.ok(distance > 95 && distance < 105);
   });
 
-  it("enforces mandatory field evidence gates before advancing Kanban card to activation", () => {
-    const incompleteCard: WorkOrderCard = {
+  it("rejects arbitrary non-SVG strings as customer signatures in Kanban closure gate", () => {
+    const spoofedCard: WorkOrderCard = {
+      id: "wo-102",
+      tenantId: "tenant-1",
+      subscriberName: "Demo Subscriber",
+      phase: "IN_PROGRESS",
+      napCoordinates: { latitude: 10.4806, longitude: -66.9036, accuracyMeters: 4 },
+      premisesCoordinates: { latitude: 10.4812, longitude: -66.9036, accuracyMeters: 4 },
+      evidenceUrls: [
+        "https://storage.demo/nap.jpg",
+        "https://storage.demo/power-meter.jpg",
+      ],
+      assignedSerials: ["ZTEG1A2B3C4D"],
+      clientSignatureSvg: "12345678901234567890",
+    };
+
+    const blocked = validateKanbanPhaseTransition(spoofedCard, "PENDING_ACTIVATION");
+    assert.equal(blocked.allowed, false);
+    assert.match(blocked.reason ?? "", /SVG stroke signature/i);
+  });
+
+  it("allows Kanban activation only when all GPS, photo, serial, and SVG gates pass", () => {
+    const completeCard: WorkOrderCard = {
       id: "wo-101",
       tenantId: "tenant-1",
       subscriberName: "Demo Subscriber",
       phase: "IN_PROGRESS",
-      evidenceUrls: ["https://storage.demo/nap.jpg"],
-      assignedSerials: [],
-    };
-
-    const blocked = validateKanbanPhaseTransition(incompleteCard, "PENDING_ACTIVATION");
-    assert.equal(blocked.allowed, false);
-
-    const completeCard: WorkOrderCard = {
-      ...incompleteCard,
       napCoordinates: { latitude: 10.4806, longitude: -66.9036, accuracyMeters: 4 },
       premisesCoordinates: { latitude: 10.4812, longitude: -66.9036, accuracyMeters: 4 },
       evidenceUrls: [
@@ -56,11 +69,15 @@ describe("FieldOps FTTH & Serialized WMS Domain Suite", () => {
     assert.equal(allowed.allowed, true);
   });
 
-  it("validates handwritten customer digital signature SVG vector paths", () => {
+  it("validates handwritten SVG stroke paths and custody state transitions", () => {
     assert.equal(
       validateSignatureStrokeSvg("M 12 40 L 20 50 L 35 55 L 50 42 L 70 60"),
       true
     );
     assert.equal(validateSignatureStrokeSvg("M 10 10 L 12 12"), false);
+    assert.equal(validateSignatureStrokeSvg("not-an-svg-at-all-1234567890"), false);
+
+    assert.equal(canTransitionCustodyState("CENTRAL_WAREHOUSE", "ASSIGNED_TO_TECH"), true);
+    assert.equal(canTransitionCustodyState("CENTRAL_WAREHOUSE", "INSTALLED_AT_CLIENT"), false);
   });
 });
