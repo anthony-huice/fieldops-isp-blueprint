@@ -27,6 +27,8 @@ Blueprint técnico de **dominio TypeScript y arquitectura PostgreSQL/Supabase Mu
 
 ## Ejecución y pruebas
 
+Requiere **Node.js >= 22.0.0** (y Docker para la suite de aislamiento en PostgreSQL 16).
+
 ### 1. Suite de dominio TypeScript
 ```bash
 git clone https://github.com/anthony-huice/fieldops-isp-blueprint.git

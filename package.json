@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Multi-Tenant FTTH Field Operations & Serialized WMS Blueprint (TypeScript Strict + PostgreSQL Row-Level Security & Transactional RPCs)",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
